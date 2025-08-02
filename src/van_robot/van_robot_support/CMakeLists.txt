@@ -12,7 +12,7 @@ find_package(ament_cmake REQUIRED)
 # find_package(<dependency> REQUIRED)
 
 # install directories
-foreach(dir config launch urdf rviz)
+foreach(dir launch urdf rviz)
   install(DIRECTORY ${dir}
     DESTINATION share/${PROJECT_NAME}/)
 endforeach(dir)

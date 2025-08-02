@@ -65,7 +65,7 @@
       <material name="orange"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <origin xyz="0 0 ${L12z/2}" rpy="0 0 0"/>
       <geometry>
         <cylinder radius="0.05" length="${L12z}"/>
       </geometry>
@@ -152,6 +152,22 @@
     </collision>
   </link>
 
+  <link name="tool0">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="0.01"/>
+      </geometry>
+      <material name="red"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
   <!-- Joints -->
   <joint name="world-base_link" type="fixed">
     <parent link="world"/>
@@ -206,7 +222,6 @@
     <limit effort="0" lower="-6.1086523819801535" upper="6.1086523819801535" velocity="10.733774899765127"/>
   </joint>
 
-  <link name="tool0"/>
   <joint name="joint_6-tool0" type="fixed">
     <parent link="link_6"/>
     <child link="tool0"/>
