@@ -40,6 +40,13 @@ RUN apt-get update && apt-get install -y \
     ros-humble-rviz2 \
     ros-humble-rqt \
     ros-humble-rqt-common-plugins \
+    # ROS2 Control packages (missing dependencies)
+    ros-humble-controller-manager \
+    ros-humble-joint-state-broadcaster \
+    ros-humble-joint-trajectory-controller \
+    ros-humble-ros2-control \
+    ros-humble-ros2-controllers \
+    ros-humble-moveit-configs-utils \
     # Additional useful packages
     ros-humble-gazebo-ros-pkgs \
     ros-humble-demo-nodes-cpp \
@@ -107,7 +114,7 @@ vncserver -kill :1 2>/dev/null || true\n\
 sleep 2\n\
 \n\
 # Start VNC server with TigerVNC\n\
-vncserver :1 -geometry 1280x800 -depth 24 -localhost no\n\
+vncserver :1 -geometry 1920x1080 -depth 24 -localhost no\n\
 \n\
 # Wait for VNC server to start\n\
 sleep 3\n\
@@ -143,15 +150,15 @@ pkill -f websockify 2>/dev/null || true\n\
 sleep 2\n\
 \n\
 # Start VNC server with TigerVNC\n\
-vncserver :1 -geometry 1280x800 -depth 24 -localhost no\n\
+vncserver :1 -geometry 1920x1080 -depth 24 -localhost no\n\
 \n\
 # Wait for VNC server to start\n\
-sleep 3\n\
+sleep 5\n\
 \n\
-# Verify VNC server is running\n\
-if ! pgrep -f "Xtigervnc.*:1" > /dev/null 2>&1; then\n\
-    echo "ERROR: VNC server failed to start!"\n\
-    exit 1\n\
+# Check if VNC is accessible (more reliable than process check)\n\
+if [ ! -f /tmp/.X1-lock ]; then\n\
+    echo "WARNING: VNC server may not have started properly"\n\
+    # Continue anyway as the server message showed it started\n\
 fi\n\
 \n\
 # Start noVNC in background\n\

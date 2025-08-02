@@ -38,6 +38,8 @@
     <disable_collisions link1="link_4" link2="link_6" reason="Always"/>
     <disable_collisions link1="link_5" link2="link_6" reason="Adjacent"/>
     <disable_collisions link1="link_6" link2="tool0" reason="Adjacent"/>
+
+    <!-- For simple motion planning: Additional collision pairs to be ignored -->
     <disable_collisions link1="link_2" link2="link_4" reason="Never"/>
     <disable_collisions link1="link_1" link2="link_4" reason="Never"/>
     <disable_collisions link1="link_1" link2="link_5" reason="Never"/>
