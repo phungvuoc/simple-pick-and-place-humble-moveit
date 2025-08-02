@@ -1,0 +1,46 @@
+{
+    "name": "Sereact Interview Task",
+    "build": {
+        "dockerfile": "../Dockerfile",
+        "context": ".."
+    },
+    "features": {},
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "ms-vscode.cpptools",
+                "ms-python.python",
+                "ms-iot.vscode-ros",
+                "ms-vscode.cmake-tools",
+                "redhat.vscode-xml",
+                "redhat.vscode-yaml"
+            ],
+            "settings": {
+                "terminal.integrated.defaultProfile.linux": "bash",
+                "terminal.integrated.profiles.linux": {
+                    "bash": {
+                        "path": "/bin/bash",
+                        "args": ["-l"]
+                    }
+                }
+            }
+        }
+    },
+    "forwardPorts": [5901, 6080],
+    "portsAttributes": {
+        "5901": {
+            "label": "VNC Server",
+            "onAutoForward": "silent"
+        },
+        "6080": {
+            "label": "noVNC Web Interface",
+            "onAutoForward": "openBrowser"
+        }
+    },
+    "postCreateCommand": "echo 'Dev container setup complete! Access desktop via browser at http://localhost:6080'",
+    "remoteUser": "root",
+    "workspaceFolder": "/root/workspace",
+    "mounts": [
+        "source=${localWorkspaceFolder},target=/root/workspace,type=bind,consistency=cached"
+    ]
+}

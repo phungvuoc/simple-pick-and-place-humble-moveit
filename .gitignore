@@ -1,0 +1,36 @@
+# VS Code settings
+.vscode/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# ROS2 build artifacts
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.env
+
+# C++
+*.o
+*.so
+*.a
+*.dylib
+*.exe
+
+# IDE files
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
