@@ -12,9 +12,14 @@ RUN apt-get update && apt-get install -y \
     # VNC and desktop environment
     xfce4 \
     xfce4-goodies \
-    tightvncserver \
+    xfce4-terminal \
+    tigervnc-standalone-server \
+    tigervnc-common \
     novnc \
     websockify \
+    x11-xserver-utils \
+    dbus-x11 \
+    xfonts-base \
     # Development tools
     git \
     curl \
@@ -52,11 +57,23 @@ RUN echo "password" | vncpasswd -f > /root/.vnc/passwd && \
 RUN echo '#!/bin/bash\n\
 export USER=root\n\
 export HOME=/root\n\
+export DISPLAY=:1\n\
 unset SESSION_MANAGER\n\
 unset DBUS_SESSION_BUS_ADDRESS\n\
-xrdb $HOME/.Xresources\n\
+\n\
+# Start DBus\n\
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then\n\
+    eval $(dbus-launch --sh-syntax --exit-with-session)\n\
+fi\n\
+\n\
+# Load X resources if available\n\
+[ -r $HOME/.Xresources ] && xrdb $HOME/.Xresources\n\
+\n\
+# Set background\n\
 xsetroot -solid grey\n\
-startxfce4 &\n' > /root/.vnc/xstartup && \
+\n\
+# Start window manager\n\
+exec startxfce4\n' > /root/.vnc/xstartup && \
     chmod +x /root/.vnc/xstartup
 
 # Setup ROS2 environment in bashrc
@@ -65,10 +82,12 @@ RUN sed -i 's/^#force_color_prompt=yes/force_color_prompt=yes/' /root/.bashrc &&
     echo 'if [ -f /root/workspace/install/setup.bash ]; then source /root/workspace/install/setup.bash; fi' >> /root/.bashrc && \
     echo 'export DISPLAY=:1' >> /root/.bashrc && \
     echo 'cd /root/workspace' >> /root/.bashrc && \
-    echo '# Auto-start VNC services if not running' >> /root/.bashrc && \
+    echo '# Auto-start VNC services if not running (with delay)' >> /root/.bashrc && \
     echo 'if ! pgrep -f "websockify.*6080" > /dev/null 2>&1; then' >> /root/.bashrc && \
-    echo '    echo "Starting VNC services..."' >> /root/.bashrc && \
-    echo '    /start-vnc.sh > /dev/null 2>&1' >> /root/.bashrc && \
+    echo '    echo "VNC services not detected, starting..."' >> /root/.bashrc && \
+    echo '    nohup /start-vnc.sh > /dev/null 2>&1 &' >> /root/.bashrc && \
+    echo 'else' >> /root/.bashrc && \
+    echo '    echo "VNC services already running. Access at: http://localhost:6080/vnc.html"' >> /root/.bashrc && \
     echo 'fi' >> /root/.bashrc
 
 # Create workspace directory
@@ -84,10 +103,16 @@ export DISPLAY=:1\n\
 # Kill any existing VNC servers\n\
 vncserver -kill :1 2>/dev/null || true\n\
 \n\
-# Start VNC server\n\
-vncserver :1 -geometry 1280x800 -depth 24\n\
+# Wait a moment for cleanup\n\
+sleep 2\n\
 \n\
-# Start noVNC\n\
+# Start VNC server with TigerVNC\n\
+vncserver :1 -geometry 1280x800 -depth 24 -localhost no\n\
+\n\
+# Wait for VNC server to start\n\
+sleep 3\n\
+\n\
+# Start noVNC web interface\n\
 websockify --web /usr/share/novnc 6080 localhost:5901 &\n\
 \n\
 echo "VNC services started successfully!"\n\
@@ -102,22 +127,60 @@ export USER=root\n\
 export HOME=/root\n\
 export DISPLAY=:1\n\
 \n\
+# Check if services are already running\n\
+if pgrep -f "websockify.*6080" > /dev/null 2>&1; then\n\
+    echo "VNC services already running!"\n\
+    echo "Access noVNC at: http://localhost:6080/vnc.html"\n\
+    echo "VNC password: password"\n\
+    exit 0\n\
+fi\n\
+\n\
 # Kill any existing VNC servers\n\
 vncserver -kill :1 2>/dev/null || true\n\
+pkill -f websockify 2>/dev/null || true\n\
 \n\
-# Start VNC server\n\
-vncserver :1 -geometry 1280x800 -depth 24\n\
+# Wait a moment for cleanup\n\
+sleep 2\n\
+\n\
+# Start VNC server with TigerVNC\n\
+vncserver :1 -geometry 1280x800 -depth 24 -localhost no\n\
+\n\
+# Wait for VNC server to start\n\
+sleep 3\n\
+\n\
+# Verify VNC server is running\n\
+if ! pgrep -f "Xtigervnc.*:1" > /dev/null 2>&1; then\n\
+    echo "ERROR: VNC server failed to start!"\n\
+    exit 1\n\
+fi\n\
 \n\
 # Start noVNC in background\n\
 nohup websockify --web /usr/share/novnc 6080 localhost:5901 > /tmp/websockify.log 2>&1 &\n\
 \n\
-echo "VNC services started successfully!"\n\
-echo "Access noVNC at: http://localhost:6080/vnc.html"\n\
-echo "VNC password: password"\n' > /start-vnc.sh && \
+# Wait and verify websockify started\n\
+sleep 2\n\
+if pgrep -f "websockify.*6080" > /dev/null 2>&1; then\n\
+    echo "VNC services started successfully!"\n\
+    echo "Access noVNC at: http://localhost:6080/vnc.html"\n\
+    echo "VNC password: password"\n\
+else\n\
+    echo "ERROR: WebSockify failed to start!"\n\
+    exit 1\n\
+fi\n' > /start-vnc.sh && \
     chmod +x /start-vnc.sh
 
 # Expose ports
 EXPOSE 5901 6080
+
+# Create a VNC health check script
+RUN echo '#!/bin/bash\n\
+echo "=== VNC Health Check ==="\n\
+echo "VNC Server: $(pgrep -f "Xtigervnc.*:1" > /dev/null && echo "✓ Running" || echo "✗ Not running")"\n\
+echo "WebSockify: $(pgrep -f "websockify.*6080" > /dev/null && echo "✓ Running" || echo "✗ Not running")"\n\
+echo "Ports:"\n\
+netstat -tln | grep -E "(5901|6080)" | head -2\n\
+echo "Access: http://localhost:6080/vnc.html (password: password)"\n' > /check-vnc.sh && \
+    chmod +x /check-vnc.sh
 
 # Set working directory
 WORKDIR /root/workspace

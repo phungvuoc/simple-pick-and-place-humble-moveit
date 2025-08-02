@@ -37,7 +37,7 @@
             "onAutoForward": "openBrowser"
         }
     },
-    "postCreateCommand": "/start-vnc.sh && echo 'VNC services setup complete!'",
+    "postCreateCommand": "sleep 5 && /start-vnc.sh && sleep 3 && echo 'VNC services setup complete!' && echo 'Access GUI at: http://localhost:6080/vnc.html' && echo 'Password: password'",
     "remoteUser": "root",
     "workspaceFolder": "/root/workspace",
     "mounts": [
