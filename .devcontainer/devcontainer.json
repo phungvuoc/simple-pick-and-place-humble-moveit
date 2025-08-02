@@ -37,7 +37,7 @@
             "onAutoForward": "openBrowser"
         }
     },
-    "postCreateCommand": "echo 'Dev container setup complete! Access desktop via browser at http://localhost:6080'",
+    "postCreateCommand": "/start-vnc.sh && echo 'VNC services setup complete!'",
     "remoteUser": "root",
     "workspaceFolder": "/root/workspace",
     "mounts": [
