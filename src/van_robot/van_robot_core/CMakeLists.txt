@@ -16,6 +16,7 @@ find_package(moveit_msgs REQUIRED)
 # Install Python scripts
 install(PROGRAMS
   scripts/core_planner.py
+  scripts/robot_config.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
