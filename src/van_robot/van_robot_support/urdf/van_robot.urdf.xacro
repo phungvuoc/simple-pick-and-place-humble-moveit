@@ -152,6 +152,7 @@
     </collision>
   </link>
 
+  <!-- End effector -->
   <link name="tool0">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>

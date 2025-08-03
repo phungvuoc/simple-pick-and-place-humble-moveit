@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>van_robot_core</name>
+  <version>0.0.0</version>
+  <description>Core package to control the movement of the robot arm</description>
+  <maintainer email="vanuoc.phung@outlook.com">Van Uoc Phung</maintainer>
+  <license>TODO: License declaration</license>
+
+  <author email="vanuoc.phung@outlook.com">Van Uoc Phung</author>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclpy</depend>
+  <depend>geometry_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_geometry_msgs</depend>
+  <depend>moveit_msgs</depend>
+
+  <exec_depend>van_robot_moveit_config</exec_depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

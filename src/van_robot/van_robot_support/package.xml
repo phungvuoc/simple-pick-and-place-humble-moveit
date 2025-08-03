@@ -3,9 +3,11 @@
 <package format="3">
   <name>van_robot_support</name>
   <version>0.0.0</version>
-  <description>URDF and support files for the van_robot 6-axis robot arm</description>
-  <maintainer email="vanuoc.phung@outlook.com">root</maintainer>
+  <description>URDF and support files for the 6-axis robot arm</description>
+  <maintainer email="vanuoc.phung@outlook.com">Van Uoc Phung</maintainer>
   <license>MIT</license>
+
+  <author email="vanuoc.phung@outlook.com">Van Uoc Phung</author>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   
