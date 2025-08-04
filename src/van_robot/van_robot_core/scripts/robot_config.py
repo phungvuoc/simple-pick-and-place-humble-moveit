@@ -5,6 +5,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from moveit_configs_utils import MoveItConfigsBuilder
 from rclpy.logging import get_logger
+from sensor_msgs.msg import JointState
 
 
 class RobotConfig:
@@ -21,7 +22,9 @@ class RobotConfig:
         self.joint_names = []
         self.moveit_config = None
         self.controllers_config = None
+        self.workspace_limits = None
         self.joint_limits_config = None
+        self.home_joint_positions = None
         
         # Load configuration
         self._load_configuration()
@@ -42,9 +45,29 @@ class RobotConfig:
             controllers_file = os.path.join(package_share_dir, 'config', 'moveit_controllers.yaml')
             self.controllers_config = self._load_yaml_file(controllers_file)
             
+            # Load workspace limits (simplified example, can be calculated from documentation)
+            self.workspace_limits = {
+                'x_min': -1.5,
+                'x_max': 1.5,
+                'y_min': -1.5,
+                'y_max': 1.5,
+                'z_min': -0.5,
+                'z_max': 2.0
+            }
+            
             # Load joint limits configuration
             joint_limits_file = os.path.join(package_share_dir, 'config', 'joint_limits.yaml')
             self.joint_limits_config = self._load_yaml_file(joint_limits_file)
+            
+            # Load home joint positions (simplified example)
+            self.home_joint_positions = [
+                0.0,      # joint_1
+                -1.5707,  # joint_2
+                1.5707,   # joint_3
+                0.0,      # joint_4
+                0.0,      # joint_5
+                0.0       # joint_6
+            ]
             
             # Extract specific configuration values
             self._extract_robot_parameters()
@@ -112,9 +135,17 @@ class RobotConfig:
         """Get the controllers configuration"""
         return self.controllers_config
     
+    def get_workspace_limits(self):
+        """Get workspace limits"""
+        return self.workspace_limits
+    
     def get_joint_limits_config(self):
         """Get the joint limits configuration"""
         return self.joint_limits_config
+    
+    def get_home_joint_positions(self):
+        """Get home joint positions"""
+        return self.home_joint_positions
     
     def validate_configuration(self):
         """Validate that the configuration is complete and valid"""
@@ -148,3 +179,4 @@ class RobotConfig:
             self.logger.info("Configuration is valid ✓")
         else:
             self.logger.warn(f"Configuration issues: {issues}")
+            
