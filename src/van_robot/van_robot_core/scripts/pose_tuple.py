@@ -130,6 +130,22 @@ class PoseTuple:
         """Set orientation from Euler angles [roll, pitch, yaw] in degrees"""
         self.euler = np.radians(angles)
 
+    @classmethod
+    def from_transform(cls, transform: geometry_msgs.msg.Transform):
+        """Create PoseTuple from geometry_msgs/Transform message"""
+        position = np.array([
+            transform.translation.x,
+            transform.translation.y,
+            transform.translation.z
+        ])
+        orientation = np.array([
+            transform.rotation.x,
+            transform.rotation.y,
+            transform.rotation.z,
+            transform.rotation.w
+        ])
+        return cls(position=position, orientation=orientation)
+
     def to_geometry_msg(self) -> geometry_msgs.msg.Pose:
         """Convert to geometry_msgs/Pose message"""
         pose = geometry_msgs.msg.Pose()

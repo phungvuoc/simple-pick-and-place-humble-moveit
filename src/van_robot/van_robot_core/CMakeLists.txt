@@ -12,9 +12,17 @@ find_package(geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(moveit_msgs REQUIRED)
+find_package(rosidl_default_generators REQUIRED)
+
+# Generate service interfaces
+rosidl_generate_interfaces(${PROJECT_NAME}
+  "srv/PlanToPose.srv"
+  DEPENDENCIES geometry_msgs
+)
 
 # Install Python scripts
 install(PROGRAMS
+  scripts/my_node.py
   scripts/core_planner.py
   scripts/robot_config.py
   scripts/pose_tuple.py
@@ -42,5 +50,8 @@ if(BUILD_TESTING)
   # Add Python unit tests
   ament_add_pytest_test(test_pose_tuple test/test_pose_tuple.py)
 endif()
+
+# Export dependencies
+ament_export_dependencies(rosidl_default_runtime)
 
 ament_package()

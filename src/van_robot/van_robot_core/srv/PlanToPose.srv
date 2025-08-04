@@ -1,0 +1,13 @@
+# Service to plan to a desired Cartesian pose
+# Request
+float64 x          # Target X position (meters)
+float64 y          # Target Y position (meters) 
+float64 z          # Target Z position (meters)
+float64 roll       # Target roll angle (deg)
+float64 pitch      # Target pitch angle (deg)
+float64 yaw        # Target yaw angle (deg)
+---
+# Response
+bool success       # True if planning was successful
+string message     # Status message or error description
+int32 waypoints    # Number of waypoints in the generated plan (if successful)

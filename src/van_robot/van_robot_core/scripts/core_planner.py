@@ -15,13 +15,46 @@ from geometry_msgs.msg import PoseStamped
 from shape_msgs.msg import SolidPrimitive
 from robot_config import RobotConfig
 from pose_tuple import PoseTuple
-
+from tf2_ros import Buffer
+from tf2_ros import TransformListener
 
 class CorePlanner(Node):
     def __init__(self):
         super().__init__("core_planner")
         self.logger = self.get_logger()
+        self._init_parameters()
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        # Load robot configuration
+        self.robot_config = RobotConfig()
+        valid, issues = self.robot_config.validate_configuration()
+        if not valid:
+            self.logger.error(f"Invalid robot configuration: {issues}")
+            raise RuntimeError("Invalid robot configuration")
 
+        # Action client for move group
+        self._move_group_client = ActionClient(self, MoveGroup, "/move_action")
+
+        # Service clients
+        self._planning_scene_client = self.create_client(GetPlanningScene, "/get_planning_scene")
+        self._ik_client = self.create_client(GetPositionIK, "/compute_ik")
+
+        # Current state subscriber and tracking
+        self._joint_state_sub = self.create_subscription(JointState, "/joint_states", self._joint_state_callback, 10)
+        self._current_joint_state = None
+
+        # Wait for services to be available
+        if not self._wait_for_services():
+            raise RuntimeError("Required MoveIt services are not available")
+            
+        # Wait for joint states
+        if not self._wait_for_joint_states():
+            raise RuntimeError("Joint states are not available")
+        
+        self.logger.info("Core planner initialized with plan_to_pose service")
+
+    def _init_parameters(self):
+        """Initialize parameters for the planner"""
         # Declare parameters that match the launch file
         self.declare_parameter("base_frame", "world")
         self.declare_parameter("default_planner", "RRTConnect")
@@ -34,37 +67,6 @@ class CorePlanner(Node):
             self.get_parameter("default_planner").get_parameter_value().string_value
         )
 
-        # Load robot configuration
-        self.robot_config = RobotConfig()
-
-        # Validate configuration
-        valid, issues = self.robot_config.validate_configuration()
-        if not valid:
-            self.logger.error(f"Invalid robot configuration: {issues}")
-            raise RuntimeError("Invalid robot configuration")
-
-        # Action client for move group
-        self._move_group_client = ActionClient(self, MoveGroup, "/move_action")
-
-        # Service clients
-        self._planning_scene_client = self.create_client(
-            GetPlanningScene, "/get_planning_scene"
-        )
-        self._fk_client = self.create_client(GetPositionFK, "/compute_fk")
-        self._ik_client = self.create_client(GetPositionIK, "/compute_ik")
-
-        # Current state tracking
-        self._current_joint_state = None
-
-        # Joint state subscriber
-        self._joint_state_sub = self.create_subscription(
-            JointState, "/joint_states", self._joint_state_callback, 10
-        )
-
-        self.logger.info(
-            f"Core planner initialized for planning group: {self.robot_config.planning_group}, default planner: {self.default_planner}"
-        )
-
     def _wait_for_services(self):
         """Wait for MoveIt services to be available"""
         self.logger.info("Waiting for MoveIt services...")
@@ -72,7 +74,6 @@ class CorePlanner(Node):
         services = [
             (self._move_group_client, "Move group action server"),
             (self._planning_scene_client, "Planning scene service"),
-            (self._fk_client, "Forward kinematics service"),
             (self._ik_client, "Inverse kinematics service"),
         ]
 
@@ -85,6 +86,8 @@ class CorePlanner(Node):
                 if not service.wait_for_service(timeout_sec=10.0):
                     self.logger.error(f"{name} not available")
                     return False
+                
+            self.logger.info(f"{name} is ready")
 
         self.logger.info("All MoveIt services are ready")
         return True
@@ -110,39 +113,34 @@ class CorePlanner(Node):
         """Callback for joint state updates"""
         self._current_joint_state = msg
 
-    def _get_pose_from_joint_states(self, joint_state: JointState):
-        """Get the end effector pose from the joint states using FK"""
-        if joint_state is None:
-            self.logger.warn("Joint state unavailable for pose calculation")
-            return None
-        # Create FK request
-        fk_request = GetPositionFK.Request()
-        fk_request.header.frame_id = self.base_frame
-        fk_request.header.stamp = self.get_clock().now().to_msg()
-        fk_request.fk_link_names = [self.robot_config.end_effector_link]
-        fk_request.robot_state.joint_state = joint_state
-        # Call FK service synchronously
-        try:
-            response = self._fk_client.call(fk_request)
-            if response and len(response.pose_stamped) > 0:
-                geometry_pose = response.pose_stamped[0].pose
-                return PoseTuple.from_geometry_msg(geometry_pose)
-        except Exception as e:
-            self.logger.error(f"FK service call failed: {e}")
-        return None
-
     def _get_current_pose(self):
         """Get current end effector pose using forward kinematics"""
         if self._current_joint_state is None:
             self.logger.warn("Current joint state is not available")
             return None
-            
-        pose = self._get_pose_from_joint_states(self._current_joint_state)
-        if pose is None:
-            self.logger.error("Failed to compute current pose from joint state")
-            return None
 
-        return pose
+        # Check if transform is available before lookup
+        try:
+            if not self.tf_buffer.can_transform(
+                self.base_frame,
+                self.robot_config.end_effector_link,
+                rclpy.time.Time(),
+                timeout=rclpy.duration.Duration(seconds=1.0)
+            ):
+                self.logger.error(f"Transform from '{self.robot_config.end_effector_link}' to '{self.base_frame}' is not available in TF tree.")
+                return None
+
+            transform = self.tf_buffer.lookup_transform(
+                self.base_frame,
+                self.robot_config.end_effector_link,
+                rclpy.time.Time(),
+                timeout=rclpy.duration.Duration(seconds=1.0)
+            )
+            pose = PoseTuple.from_transform(transform.transform)
+            return pose
+        except Exception as e:
+            self.logger.error(f"TF lookup failed: {e}")
+            return None
 
     def _check_pose_within_workspace(self, pose: PoseTuple):
         """Check that the target pose is in workspace limits"""
@@ -176,7 +174,7 @@ class CorePlanner(Node):
         ik_request.ik_request.group_name = self.robot_config.planning_group
         ik_request.ik_request.robot_state.joint_state = self._current_joint_state
         ik_request.ik_request.avoid_collisions = True
-        ik_request.ik_request.timeout.sec = 2
+        ik_request.ik_request.timeout.sec = 5
         
         # Set target pose
         pose_stamped = geometry_msgs.msg.PoseStamped()
@@ -188,15 +186,18 @@ class CorePlanner(Node):
         ik_request.ik_request.ik_link_name = self.robot_config.end_effector_link
         
         try:
-            response = self._ik_client.call(ik_request)
-            
+            self.logger.debug("Calling IK service...")
+            future = self._ik_client.call_async(ik_request)
+            rclpy.spin_until_future_complete(self, future)
+
+            response = future.result()
             if response and response.solution.joint_state.position:
+                self.logger.debug("IK service call successful")
                 return response.solution
-                
             else:
                 self.logger.warn("No IK solution found")
                 return None
-                
+
         except Exception as e:
             self.logger.error(f"IK service call failed: {e}")
             return None
@@ -398,7 +399,7 @@ class CorePlanner(Node):
                         
         self.logger.info("Plan validation successful")
         return True
-    
+
     def plan_to_pose(self, target_pose: PoseTuple):
         """
         Plan motion to a target pose with comprehensive validation.
@@ -416,11 +417,11 @@ class CorePlanner(Node):
         Returns:
             Plan object if successful, None if planning fails
         """
-        self.logger.info(f"Planning to target pose: {target_pose}")
         current_pose = self._get_current_pose()
         if current_pose is None:
             return None
-        
+        self.logger.info(f"Current pose: {current_pose}")
+        self.logger.info(f"Planning to target pose: {target_pose}")
         # Check if target pose is within workspace limits
         if not self._check_pose_within_workspace(target_pose):
             return None
@@ -547,110 +548,22 @@ class CorePlanner(Node):
         # Implementation for plan execution
         pass
 
-    def setup(self):
-        """Setup MoveIt components"""
-        self.logger.info("Setting up MoveIt components...")
-
-        if not self._wait_for_services():
-            self.logger.error("Required services not available")
-            return False
-
-        # Wait for joint states to arrive
-        if not self._wait_for_joint_states():
-            self.logger.error("Failed to receive joint states")
-            return False
-
-        self.logger.info("MoveIt setup complete")
-        return True
-
-    def start(self, base_frame):
-        """Start the main application logic"""
-        self.logger.info(f"Starting core planner with base frame: {base_frame}")
-
-        # Get current Cartesian pose of end effector
-        current_pose = self._get_current_pose()
-        if current_pose:
-            self.logger.info(f"Current Cartesian pose of end effector: {current_pose}")
-            
-            # Plan to a target pose slightly offset from current
-            home_joint_positions = self.robot_config.get_home_joint_positions()
-            home_joint_states = JointState()
-            home_joint_states.name = self.robot_config.joint_names
-            home_joint_states.position = home_joint_positions
-            target_pose = self._get_pose_from_joint_states(home_joint_states)
-
-            self.logger.info(f"Target pose: {target_pose}")
-            
-            # # Try Cartesian planning first
-            # self.logger.info("Attempting Cartesian space planning...")
-            # plan = self.plan_to_pose(target_pose)
-            
-            # if plan:
-            #     self.logger.info("Cartesian planning successful!")
-            # else:
-            #     self.logger.warn("Cartesian planning failed - trying joint space planning as fallback...")
-                
-            # Try joint space planning as fallback
-            joint_plan = self.plan_to_joint_state(home_joint_positions)
-            
-            if joint_plan:
-                self.logger.info("Joint space planning successful! Plan can be executed with execute_plan()")
-            else:
-                self.logger.error("Both Cartesian and joint space planning failed")
-        else:
-            self.logger.warn("Could not get current pose")
-
 
 if __name__ == "__main__":
     rclpy.init()
-
+    # Create and run the CorePlanner node
+    planner = CorePlanner()
     try:
-        # Create the CorePlanner node
-        planner = CorePlanner()
-
-        # Get base frame parameter
-        base_frame = (
-            planner.get_parameter("base_frame").get_parameter_value().string_value
+        # Test the planning service with the provided pose
+        test_pose = PoseTuple.from_xyz_rpy_degrees(
+            x=0.625, y=0.0, z=0.890, 
+            roll_deg=0.0, pitch_deg=90.0, yaw_deg=0.0
         )
-
-        # Wait for the vision node to receive data
-        time.sleep(5.0)
-
-        # Start spinning in a background thread so MoveIt internals can execute
-        def worker():
-            rclpy.spin(planner)
-
-        worker_thread = threading.Thread(target=worker)
-        worker_thread.daemon = True
-        worker_thread.start()
-
-        # Perform MoveIt initialization
-        if not planner.setup():
-            planner.logger.error("Setup failed")
-            exit(1)
-
-        # Start the main application logic
-        planner.start(base_frame)
-
-        # Keep the main thread alive
-        try:
-            while rclpy.ok():
-                time.sleep(0.1)
-        except KeyboardInterrupt:
-            planner.logger.info("Shutting down core planner")
-
-    except Exception as e:
-        if "planner" in locals():
-            planner.logger.error(f"Error in core planner: {e}")
+        plan = planner.plan_to_pose(test_pose)
+        if plan:
+            planner.logger.info(f"Test planning successful with {len(plan.joint_trajectory.points)} waypoints")
         else:
-            print(f"Error creating planner: {e}")
-    finally:
-        # Shutdown ROS
-        rclpy.shutdown()
-
-        # Wait for the background worker to terminate
-        if "worker_thread" in locals():
-            worker_thread.join(timeout=2.0)
-
-        if "planner" in locals():
-            planner.destroy_node()
+            planner.logger.error("Test planning failed")
+    except KeyboardInterrupt:
+        pass
+    rclpy.shutdown()
