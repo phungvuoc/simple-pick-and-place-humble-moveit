@@ -90,14 +90,14 @@
 
   <link name="link_3">
     <visual>
-      <origin xyz="${L34y/2} 0 0" rpy="0 0 0"/>
+      <origin xyz="0 ${-L34y/2} 0" rpy="0 0 0"/>
       <geometry>
         <box size="${L34y} 0.06 0.06"/>
       </geometry>
       <material name="orange"/>
     </visual>
     <collision>
-      <origin xyz="${L34y/2} 0 0" rpy="0 0 0"/>
+      <origin xyz="0 ${-L34y/2} 0" rpy="0 0 0"/>
       <geometry>
         <box size="${L34y} 0.06 0.06"/>
       </geometry>

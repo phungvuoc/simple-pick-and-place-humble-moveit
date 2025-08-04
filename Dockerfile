@@ -113,8 +113,8 @@ vncserver -kill :1 2>/dev/null || true\n\
 # Wait a moment for cleanup\n\
 sleep 2\n\
 \n\
-# Start VNC server with TigerVNC\n\
-vncserver :1 -geometry 1920x1080 -depth 24 -localhost no\n\
+# Start VNC server with TigerVNC (localhost only)\n\
+vncserver :1 -geometry 1920x1080 -depth 24 -localhost yes\n\
 \n\
 # Wait for VNC server to start\n\
 sleep 3\n\
@@ -144,13 +144,13 @@ fi\n\
 \n\
 # Kill any existing VNC servers\n\
 vncserver -kill :1 2>/dev/null || true\n\
-pkill -f websockify 2>/dev/null || true\n\
+pkill -f "websockify.*6080" 2>/dev/null || true\n\
 \n\
 # Wait a moment for cleanup\n\
 sleep 2\n\
 \n\
-# Start VNC server with TigerVNC\n\
-vncserver :1 -geometry 1920x1080 -depth 24 -localhost no\n\
+# Start VNC server with TigerVNC (localhost only)\n\
+vncserver :1 -geometry 1920x1080 -depth 24 -localhost yes\n\
 \n\
 # Wait for VNC server to start\n\
 sleep 5\n\
@@ -177,7 +177,7 @@ fi\n' > /start-vnc.sh && \
     chmod +x /start-vnc.sh
 
 # Expose ports
-EXPOSE 5901 6080
+EXPOSE 6080
 
 # Create a VNC health check script
 RUN echo '#!/bin/bash\n\

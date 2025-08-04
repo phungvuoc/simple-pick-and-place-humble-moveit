@@ -25,12 +25,8 @@
             }
         }
     },
-    "forwardPorts": [5901, 6080],
+    "forwardPorts": [6080],
     "portsAttributes": {
-        "5901": {
-            "label": "VNC Server",
-            "onAutoForward": "silent"
-        },
         "6080": {
             "label": "noVNC Web Interface",
             "onAutoForward": "openBrowser"
