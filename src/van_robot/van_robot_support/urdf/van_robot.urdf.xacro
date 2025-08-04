@@ -7,7 +7,7 @@
     Joint | d    | theta      | a    | alpha
     1     | L12z | -q(1)      | L12x | -pi/2
     2     | 0    | q(2)       | L23x | 0
-    3     | 0    | q(3)-pi/2  | L34x | -pi/2
+    3     | 0    | q(3)-pi/2  | L34y | -pi/2
     4     | L45z | -q(4)      | 0    | pi/2
     5     | 0    | q(5)       | 0    | -pi/2
     6     | L6toolz | -q(6)+pi   | 0    | 0
@@ -17,7 +17,7 @@
   <xacro:property name="L12z" value="0.400" />
   <xacro:property name="L12x" value="0.025" />
   <xacro:property name="L23x" value="0.455" />
-  <xacro:property name="L34x" value="0.035" />
+  <xacro:property name="L34y" value="0.035" />
   <xacro:property name="L45z" value="0.420" />
   <xacro:property name="L6toolz" value="0.180" />
 
@@ -90,16 +90,16 @@
 
   <link name="link_3">
     <visual>
-      <origin xyz="${L34x/2} 0 0" rpy="0 0 0"/>
+      <origin xyz="${L34y/2} 0 0" rpy="0 0 0"/>
       <geometry>
-        <box size="${L34x} 0.06 0.06"/>
+        <box size="${L34y} 0.06 0.06"/>
       </geometry>
       <material name="orange"/>
     </visual>
     <collision>
-      <origin xyz="${L34x/2} 0 0" rpy="0 0 0"/>
+      <origin xyz="${L34y/2} 0 0" rpy="0 0 0"/>
       <geometry>
-        <box size="${L34x} 0.06 0.06"/>
+        <box size="${L34y} 0.06 0.06"/>
       </geometry>
     </collision>
   </link>
@@ -157,14 +157,14 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <sphere radius="0.01"/>
+        <sphere radius="0.00"/>
       </geometry>
       <material name="red"/>
     </visual>
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <sphere radius="0.01"/>
+        <sphere radius="0.00"/>
       </geometry>
     </collision>
   </link>
@@ -202,7 +202,7 @@
   <joint name="joint_4" type="revolute">
     <parent link="link_3"/>
     <child link="link_4"/>
-    <origin xyz="${L34x} 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+    <origin xyz="0 ${-L34y} 0" rpy="${-pi/2} 0 ${-pi/2}"/>
     <axis xyz="0 0 1"/>
     <limit effort="0" lower="-3.2288591161895095" upper="3.2288591161895095" velocity="6.649704450098396"/>
   </joint>

@@ -10,7 +10,6 @@
             "extensions": [
                 "ms-vscode.cpptools",
                 "ms-python.python",
-                "ms-iot.vscode-ros",
                 "ms-vscode.cmake-tools",
                 "redhat.vscode-xml",
                 "redhat.vscode-yaml"

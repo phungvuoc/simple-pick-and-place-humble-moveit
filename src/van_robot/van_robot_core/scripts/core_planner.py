@@ -3,13 +3,15 @@
 import time
 import threading
 import rclpy
+import geometry_msgs.msg
+import numpy as np
 from rclpy.node import Node
 from rclpy.action import ActionClient
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.srv import GetPlanningScene, GetPositionFK, GetPositionIK
 from sensor_msgs.msg import JointState
-import geometry_msgs.msg
 from robot_config import RobotConfig
+from pose_tuple import PoseTuple
 
 
 class CorePlanner(Node):
@@ -108,26 +110,28 @@ class CorePlanner(Node):
         if self._current_joint_state is None:
             self.logger.warn("No joint states available")
             return None
-
+        
         # Create FK request
         fk_request = GetPositionFK.Request()
         fk_request.header.frame_id = self.base_frame
         fk_request.header.stamp = self.get_clock().now().to_msg()
         fk_request.fk_link_names = [self.robot_config.end_effector_link]
-
-        # Set current joint state
+        
+        # Set corrected joint state
         fk_request.robot_state.joint_state = self._current_joint_state
 
         # Call FK service synchronously
         try:
             response = self._fk_client.call(fk_request)
             if response and len(response.pose_stamped) > 0:
-                return response.pose_stamped[0].pose
+                geometry_pose = response.pose_stamped[0].pose
+                return PoseTuple.from_geometry_msg(geometry_pose)
+            
         except Exception as e:
             self.logger.error(f"FK service call failed: {e}")
 
         return None
-
+    
     def plan_to_pose(self, target_pose):
         """Plan motion to a target pose"""
         # Implementation for pose-based planning
