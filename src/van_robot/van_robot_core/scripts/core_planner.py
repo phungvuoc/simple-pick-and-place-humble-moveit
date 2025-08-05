@@ -9,7 +9,13 @@ from rclpy.node import Node
 from rclpy.action import ActionClient
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.srv import GetPlanningScene, GetPositionFK, GetPositionIK
-from moveit_msgs.msg import Constraints, PositionConstraint, OrientationConstraint, JointConstraint, WorkspaceParameters
+from moveit_msgs.msg import (
+    Constraints,
+    PositionConstraint,
+    OrientationConstraint,
+    JointConstraint,
+    WorkspaceParameters,
+)
 from sensor_msgs.msg import JointState
 from geometry_msgs.msg import PoseStamped
 from shape_msgs.msg import SolidPrimitive
@@ -17,6 +23,8 @@ from robot_config import RobotConfig
 from pose_tuple import PoseTuple
 from tf2_ros import Buffer
 from tf2_ros import TransformListener
+from scipy import interpolate
+
 
 class CorePlanner(Node):
     def __init__(self):
@@ -36,21 +44,25 @@ class CorePlanner(Node):
         self._move_group_client = ActionClient(self, MoveGroup, "/move_action")
 
         # Service clients
-        self._planning_scene_client = self.create_client(GetPlanningScene, "/get_planning_scene")
+        self._planning_scene_client = self.create_client(
+            GetPlanningScene, "/get_planning_scene"
+        )
         self._ik_client = self.create_client(GetPositionIK, "/compute_ik")
 
         # Current state subscriber and tracking
-        self._joint_state_sub = self.create_subscription(JointState, "/joint_states", self._joint_state_callback, 10)
+        self._joint_state_sub = self.create_subscription(
+            JointState, "/joint_states", self._joint_state_callback, 10
+        )
         self._current_joint_state = None
 
         # Wait for services to be available
         if not self._wait_for_services():
             raise RuntimeError("Required MoveIt services are not available")
-            
+
         # Wait for joint states
         if not self._wait_for_joint_states():
             raise RuntimeError("Joint states are not available")
-        
+
         self.logger.info("Core planner initialized with plan_to_pose service")
 
     def _init_parameters(self):
@@ -58,7 +70,7 @@ class CorePlanner(Node):
         # Declare parameters that match the launch file
         self.declare_parameter("base_frame", "world")
         self.declare_parameter("default_planner", "RRTConnect")
-        
+
         # Get parameters
         self.base_frame = (
             self.get_parameter("base_frame").get_parameter_value().string_value
@@ -86,7 +98,7 @@ class CorePlanner(Node):
                 if not service.wait_for_service(timeout_sec=10.0):
                     self.logger.error(f"{name} not available")
                     return False
-                
+
             self.logger.info(f"{name} is ready")
 
         self.logger.info("All MoveIt services are ready")
@@ -125,16 +137,18 @@ class CorePlanner(Node):
                 self.base_frame,
                 self.robot_config.end_effector_link,
                 rclpy.time.Time(),
-                timeout=rclpy.duration.Duration(seconds=1.0)
+                timeout=rclpy.duration.Duration(seconds=1.0),
             ):
-                self.logger.error(f"Transform from '{self.robot_config.end_effector_link}' to '{self.base_frame}' is not available in TF tree.")
+                self.logger.error(
+                    f"Transform from '{self.robot_config.end_effector_link}' to '{self.base_frame}' is not available in TF tree."
+                )
                 return None
 
             transform = self.tf_buffer.lookup_transform(
                 self.base_frame,
                 self.robot_config.end_effector_link,
                 rclpy.time.Time(),
-                timeout=rclpy.duration.Duration(seconds=1.0)
+                timeout=rclpy.duration.Duration(seconds=1.0),
             )
             pose = PoseTuple.from_transform(transform.transform)
             return pose
@@ -146,27 +160,29 @@ class CorePlanner(Node):
         """Check that the target pose is in workspace limits"""
         if pose is None:
             return False
-            
+
         # Check position bounds (reasonable workspace)
         position = pose.position
-        
+
         # Check with workspace limits from robot configuration
         workspace_limits = self.robot_config.get_workspace_limits()
-        if not (workspace_limits['x_min'] <= position[0] <= workspace_limits['x_max'] and
-                workspace_limits['y_min'] <= position[1] <= workspace_limits['y_max'] and
-                workspace_limits['z_min'] <= position[2] <= workspace_limits['z_max']):
+        if not (
+            workspace_limits["x_min"] <= position[0] <= workspace_limits["x_max"]
+            and workspace_limits["y_min"] <= position[1] <= workspace_limits["y_max"]
+            and workspace_limits["z_min"] <= position[2] <= workspace_limits["z_max"]
+        ):
             self.logger.warn(f"Target position outside expected workspace: {position}")
             return False
-            
+
         # Check quaternion validity
         quat = pose.orientation
         quat_norm = np.linalg.norm(quat)
         if abs(quat_norm - 1.0) > 0.1:
             self.logger.warn(f"Invalid quaternion (norm={quat_norm}): {quat}")
             return False
-            
+
         return True
-    
+
     def _check_ik_reachability(self, target_pose: PoseTuple):
         """Check if target pose is reachable using inverse kinematics"""
         # Create IK request
@@ -175,16 +191,16 @@ class CorePlanner(Node):
         ik_request.ik_request.robot_state.joint_state = self._current_joint_state
         ik_request.ik_request.avoid_collisions = True
         ik_request.ik_request.timeout.sec = 5
-        
+
         # Set target pose
         pose_stamped = geometry_msgs.msg.PoseStamped()
         pose_stamped.header.frame_id = self.base_frame
         pose_stamped.header.stamp = self.get_clock().now().to_msg()
         pose_stamped.pose = target_pose.to_geometry_msg()
-        
+
         ik_request.ik_request.pose_stamped = pose_stamped
         ik_request.ik_request.ik_link_name = self.robot_config.end_effector_link
-        
+
         try:
             self.logger.debug("Calling IK service...")
             future = self._ik_client.call_async(ik_request)
@@ -201,7 +217,7 @@ class CorePlanner(Node):
         except Exception as e:
             self.logger.error(f"IK service call failed: {e}")
             return None
-  
+
     def _set_goal_planning_only(self, goal):
         """Configure goal for planning only (no execution)"""
         goal.planning_options.plan_only = True
@@ -211,7 +227,7 @@ class CorePlanner(Node):
         goal.planning_options.replan = False
         goal.planning_options.replan_attempts = 0
         goal.planning_options.replan_delay = 0.0
-    
+
     def _send_goal_to_move_group(self, goal, planning_type=""):
         """Send planning goal to move group and return the validated plan"""
         try:
@@ -219,11 +235,11 @@ class CorePlanner(Node):
             future = self._move_group_client.send_goal_async(goal)
             rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
             goal_handle = future.result()
-            
+
             if not goal_handle.accepted:
                 self.logger.error(f"{planning_type} planning goal was rejected")
                 return None
-                
+
             # Wait for planning result
             result_future = goal_handle.get_result_async()
             rclpy.spin_until_future_complete(self, result_future, timeout_sec=15.0)
@@ -244,7 +260,7 @@ class CorePlanner(Node):
             -2: "INVALID_MOTION_PLAN - The motion plan is invalid",
             -3: "MOTION_PLAN_INVALIDATED_BY_ENVIRONMENT_CHANGE - Environment changed",
             -4: "CONTROL_FAILED - Control/execution failed",
-            -5: "UNABLE_TO_ACQUIRE_SENSOR_DATA - Sensor data unavailable", 
+            -5: "UNABLE_TO_ACQUIRE_SENSOR_DATA - Sensor data unavailable",
             -6: "TIMED_OUT - Planning timed out",
             -10: "START_STATE_IN_COLLISION - Start state in collision",
             -12: "GOAL_IN_COLLISION - Goal state in collision",
@@ -252,18 +268,26 @@ class CorePlanner(Node):
             -15: "INVALID_GROUP_NAME - Invalid planning group name",
             -16: "INVALID_GOAL_CONSTRAINTS - Invalid goal constraints",
             -17: "INVALID_ROBOT_STATE - Invalid robot state",
-            -31: "NO_IK_SOLUTION - No inverse kinematics solution"
+            -31: "NO_IK_SOLUTION - No inverse kinematics solution",
         }
-        
+
         error_msg = error_messages.get(error_code, f"Unknown error code: {error_code}")
-        self.logger.error(f"{planning_type} planning failed with error code {error_code}: {error_msg}")
-        
+        self.logger.error(
+            f"{planning_type} planning failed with error code {error_code}: {error_msg}"
+        )
+
         # Additional debugging for specific errors
         if error_code == -4:  # CONTROL_FAILED
-            self.logger.error("CONTROL_FAILED suggests an issue with the planning request setup")
-            self.logger.error("Check planning group name, end effector link, and goal constraints")
+            self.logger.error(
+                "CONTROL_FAILED suggests an issue with the planning request setup"
+            )
+            self.logger.error(
+                "Check planning group name, end effector link, and goal constraints"
+            )
         elif error_code == -15:  # INVALID_GROUP_NAME
-            self.logger.error(f"Invalid planning group: '{self.robot_config.planning_group}'")
+            self.logger.error(
+                f"Invalid planning group: '{self.robot_config.planning_group}'"
+            )
         elif error_code == -31:  # NO_IK_SOLUTION
             self.logger.error("Target pose is not reachable by the robot")
 
@@ -276,23 +300,23 @@ class CorePlanner(Node):
         goal.request.max_velocity_scaling_factor = 0.1
         goal.request.max_acceleration_scaling_factor = 0.1
         goal.request.planner_id = self.default_planner
-        
+
         # Create pose constraint
         pose_constraint = self._create_pose_constraint(target_pose)
         goal.request.goal_constraints.append(pose_constraint)
-        
+
         # Set workspace constraints
         workspace_limits = self.robot_config.get_workspace_limits()
         workspace_params = WorkspaceParameters()
         workspace_params.header.frame_id = self.base_frame
-        workspace_params.min_corner.x = workspace_limits['x_min']
-        workspace_params.min_corner.y = workspace_limits['y_min']
-        workspace_params.min_corner.z = workspace_limits['z_min']
-        workspace_params.max_corner.x = workspace_limits['x_max']
-        workspace_params.max_corner.y = workspace_limits['y_max']
-        workspace_params.max_corner.z = workspace_limits['z_max']
+        workspace_params.min_corner.x = workspace_limits["x_min"]
+        workspace_params.min_corner.y = workspace_limits["y_min"]
+        workspace_params.min_corner.z = workspace_limits["z_min"]
+        workspace_params.max_corner.x = workspace_limits["x_max"]
+        workspace_params.max_corner.y = workspace_limits["y_max"]
+        workspace_params.max_corner.z = workspace_limits["z_max"]
         goal.request.workspace_parameters = workspace_params
-        
+
         return goal
 
     def _validate_joint_limits(self, joint_positions):
@@ -300,49 +324,51 @@ class CorePlanner(Node):
         if not self.robot_config.joint_limits_config:
             self.logger.warn("No joint limits configuration available")
             return True
-            
-        joint_limits = self.robot_config.joint_limits_config.get('joint_limits', {})
+
+        joint_limits = self.robot_config.joint_limits_config.get("joint_limits", {})
         joint_names = self.robot_config.joint_names
-        
+
         for i, joint_name in enumerate(joint_names):
             if i >= len(joint_positions):
                 break
-                
+
             joint_config = joint_limits.get(joint_name, {})
-            if not joint_config.get('has_position_limits', False):
+            if not joint_config.get("has_position_limits", False):
                 continue
-                
+
             position = joint_positions[i]
-            min_pos = joint_config.get('min_position', -np.inf)
-            max_pos = joint_config.get('max_position', np.inf)
-            
+            min_pos = joint_config.get("min_position", -np.inf)
+            max_pos = joint_config.get("max_position", np.inf)
+
             if not (min_pos <= position <= max_pos):
-                self.logger.warn(f"Joint {joint_name} position {position} violates limits [{min_pos}, {max_pos}]")
+                self.logger.warn(
+                    f"Joint {joint_name} position {position} violates limits [{min_pos}, {max_pos}]"
+                )
                 return False
-                
+
         return True
-    
+
     def _create_pose_constraint(self, target_pose: PoseTuple):
         """Create pose constraints for MoveIt planning"""
         constraints = Constraints()
-        
+
         # Position constraint with sphere tolerance
         pos_constraint = PositionConstraint()
         pos_constraint.header.frame_id = self.base_frame
         pos_constraint.link_name = self.robot_config.end_effector_link
-        
+
         sphere = SolidPrimitive()
         sphere.type = SolidPrimitive.SPHERE
         sphere.dimensions = [0.05]  # 5cm radius tolerance
         pos_constraint.constraint_region.primitives.append(sphere)
-        
+
         target_point = geometry_msgs.msg.Pose()
         target_point.position.x = float(target_pose.position[0])
         target_point.position.y = float(target_pose.position[1])
         target_point.position.z = float(target_pose.position[2])
         pos_constraint.constraint_region.primitive_poses.append(target_point)
         pos_constraint.weight = 1.0
-        
+
         # Orientation constraint with relaxed tolerances
         orient_constraint = OrientationConstraint()
         orient_constraint.header.frame_id = self.base_frame
@@ -351,69 +377,72 @@ class CorePlanner(Node):
         orient_constraint.orientation.y = float(target_pose.orientation[1])
         orient_constraint.orientation.z = float(target_pose.orientation[2])
         orient_constraint.orientation.w = float(target_pose.orientation[3])
-        
+
         # Relaxed orientation tolerances (0.2 radians ≈ 11.5 degrees)
         orient_constraint.absolute_x_axis_tolerance = 0.2
         orient_constraint.absolute_y_axis_tolerance = 0.2
         orient_constraint.absolute_z_axis_tolerance = 0.2
         orient_constraint.weight = 1.0
-        
+
         constraints.position_constraints.append(pos_constraint)
         constraints.orientation_constraints.append(orient_constraint)
-        
+
         return constraints
-    
+
     def _validate_plan(self, plan):
         """Validate that the generated plan is safe and reasonable"""
         if not plan or not plan.joint_trajectory.points:
             return False
-            
+
         points = plan.joint_trajectory.points
         if len(points) < 1:
             return False
-            
+
         # Check that all waypoints have valid joint positions
         for i, point in enumerate(points):
             if not self._validate_joint_limits(point.positions):
                 self.logger.warn(f"Waypoint {i} violates joint limits")
                 return False
-                
+
         # Check velocity limits if specified
-        joint_limits = self.robot_config.joint_limits_config.get('joint_limits', {})
+        joint_limits = self.robot_config.joint_limits_config.get("joint_limits", {})
         for i, point in enumerate(points):
             if not point.velocities:
                 continue
-                
+
             for j, velocity in enumerate(point.velocities):
                 if j >= len(self.robot_config.joint_names):
                     break
-                    
+
                 joint_name = self.robot_config.joint_names[j]
                 joint_config = joint_limits.get(joint_name, {})
-                
-                if joint_config.get('has_velocity_limits', False):
-                    max_vel = joint_config.get('max_velocity', np.inf)
+
+                if joint_config.get("has_velocity_limits", False):
+                    max_vel = joint_config.get("max_velocity", np.inf)
                     if abs(velocity) > max_vel:
-                        self.logger.warn(f"Waypoint {i} joint {joint_name} velocity {velocity} exceeds limit {max_vel}")
+                        self.logger.warn(
+                            f"Waypoint {i} joint {joint_name} velocity {velocity} exceeds limit {max_vel}"
+                        )
                         return False
-                        
+
         self.logger.info("Plan validation successful")
         return True
 
     def plan_to_pose(self, target_pose: PoseTuple):
         """
-        Plan motion to a target pose with comprehensive validation.
-        
+        Plan motion to a target pose using the default planner from MoveIt’s move_group.
+
         This method:
         1. Validates the target position is within workspace limits
         2. Checks reachability using inverse kinematics
         3. Ensures the solution respects joint limits
         4. Creates appropriate constraints for MoveIt planning
-        5. Validates the generated plan for safety
-        
+        5. Uses the configured default planner for motion planning
+        6. Validates the generated plan for safety
+
         Args:
             target_pose (PoseTuple): Target end-effector pose
-            
+
         Returns:
             Plan object if successful, None if planning fails
         """
@@ -425,20 +454,20 @@ class CorePlanner(Node):
         # Check if target pose is within workspace limits
         if not self._check_pose_within_workspace(target_pose):
             return None
-                
+
         # Check reachability with inverse kinematics
         ik_solution = self._check_ik_reachability(target_pose)
         if ik_solution is None:
             return None
-        
+
         # Validate IK solution against joint limits
         joint_positions = ik_solution.joint_state.position
         if not self._validate_joint_limits(joint_positions):
             self.logger.warn("IK solution violates joint limits")
             return None
-            
+
         self.logger.info("IK solution found and within joint limits")
-        
+
         # Create planning goal with configured constraints
         goal = self._create_move_group_goal(target_pose)
         # Configure for planning only
@@ -459,7 +488,9 @@ class CorePlanner(Node):
             plan = result.result.planned_trajectory
             # Validate the generated plan
             if self._validate_plan(plan):
-                self.logger.info(f"Plan contains {len(plan.joint_trajectory.points)} waypoints")
+                self.logger.info(
+                    f"Plan contains {len(plan.joint_trajectory.points)} waypoints"
+                )
                 return plan
             else:
                 self.logger.error("Generated plan failed validation")
@@ -478,7 +509,7 @@ class CorePlanner(Node):
         goal.request.max_velocity_scaling_factor = 0.1
         goal.request.max_acceleration_scaling_factor = 0.1
         goal.request.planner_id = self.default_planner
-        
+
         # Create joint constraints
         joint_constraints = Constraints()
         for joint_name, joint_value in zip(self.robot_config.joint_names, joint_values):
@@ -489,28 +520,30 @@ class CorePlanner(Node):
             joint_constraint.tolerance_below = 0.01
             joint_constraint.weight = 1.0
             joint_constraints.joint_constraints.append(joint_constraint)
-            
+
         goal.request.goal_constraints.append(joint_constraints)
         return goal
 
     def plan_to_joint_state(self, joint_values):
         """
         Plan motion to target joint values.
-        
+
         Args:
             joint_values (list): Target joint positions
-            
+
         Returns:
             Plan object if successful, None if planning fails
         """
         if len(joint_values) != len(self.robot_config.joint_names):
-            self.logger.error(f"Joint values length {len(joint_values)} doesn't match expected {len(self.robot_config.joint_names)}")
+            self.logger.error(
+                f"Joint values length {len(joint_values)} doesn't match expected {len(self.robot_config.joint_names)}"
+            )
             return None
-            
+
         if not self._validate_joint_limits(joint_values):
             self.logger.error("Target joint values violate joint limits")
             return None
-            
+
         # Create MoveGroup goal with planning-only configuration
         goal = self._create_joint_goal(joint_values)
         self.logger.info(f"Planning to joint values: {joint_values}")
@@ -519,13 +552,13 @@ class CorePlanner(Node):
         # Set start state
         goal.request.start_state.joint_state = self._current_joint_state
         goal.request.start_state.is_diff = False
-        
+
         # Send planning goal to MoveIt
         result_future = self._send_goal_to_move_group(goal)
         if result_future is None:
             self.logger.error("Joint space planning failed")
             return None
-            
+
         # Check and validate planning result
         result = result_future.result()
         error_code = result.result.error_code.val
@@ -534,7 +567,9 @@ class CorePlanner(Node):
             plan = result.result.planned_trajectory
             # Validate the generated plan
             if self._validate_plan(plan):
-                self.logger.info(f"Plan contains {len(plan.joint_trajectory.points)} waypoints")
+                self.logger.info(
+                    f"Plan contains {len(plan.joint_trajectory.points)} waypoints"
+                )
                 return plan
             else:
                 self.logger.error("Generated plan failed validation")
@@ -542,6 +577,107 @@ class CorePlanner(Node):
         else:
             self._log_planning_error(error_code, "Joint space")
             return None
+
+    def _smooth_positions(self, positions):
+        """
+        Smooth a trajectory of 3D positions using linear interpolation
+        """
+        MIN_NUMBER_SMOOTHING = 5  # Min number of positions
+        if len(positions) < MIN_NUMBER_SMOOTHING:
+            self.logger.warn(f"Not enough positions for smoothing ({len(positions)} < {MIN_NUMBER_SMOOTHING}), returning original positions")
+            return positions
+
+        # Check if positions is an array of 3D points
+        positions = np.array(positions)
+        if positions.ndim != 2 or positions.shape[1] != 3:
+            self.logger.error(f"Expected array of 3D points, got shape {positions.shape}")
+            return positions
+        
+        # Apply smoothing using linear interpolation
+        # Create parameter array for interpolation
+        t = np.linspace(0, 1, len(positions))
+        
+        # Create interpolation functions for each axis
+        interp_x = interpolate.interp1d(t, positions[:, 0], kind='linear')
+        interp_y = interpolate.interp1d(t, positions[:, 1], kind='linear')
+        interp_z = interpolate.interp1d(t, positions[:, 2], kind='linear')
+        
+        # Evaluate smoothed trajectory at same parameter values
+        smoothed_x = interp_x(t)
+        smoothed_y = interp_y(t)
+        smoothed_z = interp_z(t)
+        
+        # Combine back to original format (Nx3)
+        smoothed_positions = np.column_stack([smoothed_x, smoothed_y, smoothed_z])
+        
+        return smoothed_positions
+
+    def _smooth_orientations(self, orientations):
+        """
+        Smooth a trajectory of orientations using linear interpolation
+        """
+        MIN_NUMBER_SMOOTHING = 5  # Min number of orientations
+        if len(orientations) < MIN_NUMBER_SMOOTHING:
+            self.logger.warn(f"Not enough orientations for smoothing ({len(orientations)} < {MIN_NUMBER_SMOOTHING}), returning original orientations")
+            return orientations
+        
+        # Check if orientations is an array of quaternions
+        orientations = np.array(orientations)
+        if orientations.ndim != 2 or orientations.shape[1] != 4:
+            self.logger.error(f"Expected array of quaternions, got shape {orientations.shape}")
+            return orientations
+        
+        # Apply smoothing using linear interpolation
+        # Create parameter array for interpolation
+        t = np.linspace(0, 1, len(orientations))
+        
+        # Create interpolation functions for each quaternion component
+        interp_qx = interpolate.interp1d(t, orientations[:, 0], kind='linear')
+        interp_qy = interpolate.interp1d(t, orientations[:, 1], kind='linear')
+        interp_qz = interpolate.interp1d(t, orientations[:, 2], kind='linear')
+        interp_qw = interpolate.interp1d(t, orientations[:, 3], kind='linear')
+        
+        # Evaluate smoothed trajectory at same parameter values
+        smoothed_qx = interp_qx(t)
+        smoothed_qy = interp_qy(t)
+        smoothed_qz = interp_qz(t)
+        smoothed_qw = interp_qw(t)
+        
+        # Combine back to original format (Nx4)
+        smoothed_orientations = np.column_stack([smoothed_qx, smoothed_qy, smoothed_qz, smoothed_qw])
+        return smoothed_orientations
+
+    def plan_to_pose_with_smoothing(self, target_pose: PoseTuple):
+        """
+        Plan motion to a target pose with smoothing applied to the trajectory.
+
+        This method performs the same steps as `plan_to_pose`, but applies
+        linear interpolation smoothing to the resulting trajectory.
+
+        Args:
+            target_pose (PoseTuple): Target end-effector pose
+
+        Returns:
+            Plan object with smoothed trajectory if successful, None if planning fails
+        """
+        plan = self.plan_to_pose(target_pose)
+        if plan is None:
+            return None
+
+        # Smooth the joint positions and orientations in the plan
+        smoothed_positions = self._smooth_positions(
+            [point.positions for point in plan.joint_trajectory.points]
+        )
+        smoothed_orientations = self._smooth_orientations(
+            [point.orientations for point in plan.joint_trajectory.points]
+        )
+
+        # Update the plan with smoothed values
+        for i, point in enumerate(plan.joint_trajectory.points):
+            point.positions = smoothed_positions[i].tolist()
+            point.orientations = smoothed_orientations[i].tolist()
+
+        return plan
 
     def execute_plan(self, plan):
         """Execute a motion plan"""
@@ -556,12 +692,13 @@ if __name__ == "__main__":
     try:
         # Test the planning service with the provided pose
         test_pose = PoseTuple.from_xyz_rpy_degrees(
-            x=0.625, y=0.0, z=0.890, 
-            roll_deg=0.0, pitch_deg=90.0, yaw_deg=0.0
+            x=0.625, y=0.0, z=0.890, roll_deg=0.0, pitch_deg=90.0, yaw_deg=0.0
         )
         plan = planner.plan_to_pose(test_pose)
         if plan:
-            planner.logger.info(f"Test planning successful with {len(plan.joint_trajectory.points)} waypoints")
+            planner.logger.info(
+                f"Test planning successful with {len(plan.joint_trajectory.points)} waypoints"
+            )
         else:
             planner.logger.error("Test planning failed")
     except KeyboardInterrupt:
