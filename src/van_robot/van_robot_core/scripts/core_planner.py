@@ -7,7 +7,7 @@ import geometry_msgs.msg
 import numpy as np
 from rclpy.node import Node
 from rclpy.action import ActionClient
-from moveit_msgs.action import MoveGroup
+from moveit_msgs.action import MoveGroup, ExecuteTrajectory
 from moveit_msgs.srv import GetPlanningScene, GetPositionFK, GetPositionIK
 from moveit_msgs.msg import (
     Constraints,
@@ -42,11 +42,11 @@ class CorePlanner(Node):
 
         # Action client for move group
         self._move_group_client = ActionClient(self, MoveGroup, "/move_action")
+        self._execute_client = ActionClient(self, ExecuteTrajectory, '/execute_trajectory')
 
         # Service clients
-        self._planning_scene_client = self.create_client(
-            GetPlanningScene, "/get_planning_scene"
-        )
+        self._planning_scene_client = self.create_client(GetPlanningScene, "/get_planning_scene")
+        self._fk_client = self.create_client(GetPositionFK, "/compute_fk")
         self._ik_client = self.create_client(GetPositionIK, "/compute_ik")
 
         # Current state subscriber and tracking
@@ -54,7 +54,7 @@ class CorePlanner(Node):
             JointState, "/joint_states", self._joint_state_callback, 10
         )
         self._current_joint_state = None
-
+        
         # Wait for services to be available
         if not self._wait_for_services():
             raise RuntimeError("Required MoveIt services are not available")
@@ -85,7 +85,9 @@ class CorePlanner(Node):
 
         services = [
             (self._move_group_client, "Move group action server"),
+            (self._execute_client, "Execute trajectory action server"),
             (self._planning_scene_client, "Planning scene service"),
+            (self._fk_client, "Forward kinematics service"),
             (self._ik_client, "Inverse kinematics service"),
         ]
 
@@ -126,11 +128,7 @@ class CorePlanner(Node):
         self._current_joint_state = msg
 
     def _get_current_pose(self):
-        """Get current end effector pose using forward kinematics"""
-        if self._current_joint_state is None:
-            self.logger.warn("Current joint state is not available")
-            return None
-
+        """Get current end effector pose using transform"""
         # Check if transform is available before lookup
         try:
             if not self.tf_buffer.can_transform(
@@ -154,6 +152,35 @@ class CorePlanner(Node):
             return pose
         except Exception as e:
             self.logger.error(f"TF lookup failed: {e}")
+            return None
+
+    def _get_pose_from_fk(self, joint_state: JointState):
+        """Get end effector pose using forward kinematics"""
+        if joint_state is None:
+            self.logger.warn("Current joint state is not available")
+            return None
+
+        # Create FK request
+        fk_request = GetPositionFK.Request()
+        fk_request.fk_link_names = [self.robot_config.end_effector_link]
+        fk_request.robot_state.joint_state = joint_state
+        fk_request.header.frame_id = self.base_frame
+
+        try:
+            self.logger.debug("Calling FK service...")
+            future = self._fk_client.call_async(fk_request)
+            rclpy.spin_until_future_complete(self, future)
+
+            response = future.result()
+            if response and response.pose_stamped:
+                pose_stamped = response.pose_stamped[0]
+                return PoseTuple.from_geometry_msg(pose_stamped.pose)
+            else:
+                self.logger.warn("No FK solution found")
+                return None
+
+        except Exception as e:
+            self.logger.error(f"FK service call failed: {e}")
             return None
 
     def _check_pose_within_workspace(self, pose: PoseTuple):
@@ -428,9 +455,10 @@ class CorePlanner(Node):
         self.logger.info("Plan validation successful")
         return True
 
-    def plan_to_pose(self, target_pose: PoseTuple):
+    def plan_to_pose_in_joint_space(self, target_pose: PoseTuple):
         """
         Plan motion to a target pose using the default planner from MoveIt’s move_group.
+        This method plans the motion in joint space, not in Cartesian space.
 
         This method:
         1. Validates the target position is within workspace limits
@@ -646,43 +674,165 @@ class CorePlanner(Node):
         # Combine back to original format (Nx4)
         smoothed_orientations = np.column_stack([smoothed_qx, smoothed_qy, smoothed_qz, smoothed_qw])
         return smoothed_orientations
-
-    def plan_to_pose_with_smoothing(self, target_pose: PoseTuple):
+ 
+    def _smooth_joint_positions(self, joint_positions):
         """
-        Plan motion to a target pose with smoothing applied to the trajectory.
+        Smooth a trajectory of joint positions using linear interpolation
+        """
+        MIN_NUMBER_SMOOTHING = 5  # Min number of waypoints
+        if len(joint_positions) < MIN_NUMBER_SMOOTHING:
+            self.logger.warn(f"Not enough waypoints for smoothing ({len(joint_positions)} < {MIN_NUMBER_SMOOTHING}), returning original positions")
+            return joint_positions
 
-        This method performs the same steps as `plan_to_pose`, but applies
-        linear interpolation smoothing to the resulting trajectory.
+        # Convert to numpy array
+        joint_positions = np.array(joint_positions)
+        if joint_positions.ndim != 2:
+            self.logger.error(f"Expected 2D array of joint positions, got shape {joint_positions.shape}")
+            return joint_positions
+        
+        num_waypoints, num_joints = joint_positions.shape
+        self.logger.info(f"Smoothing trajectory with {num_waypoints} waypoints and {num_joints} joints")
+        
+        # Apply smoothing using linear interpolation
+        # Create parameter array for interpolation
+        t = np.linspace(0, 1, num_waypoints)
+        
+        # Create interpolation functions for each joint
+        smoothed_joints = []
+        for joint_idx in range(num_joints):
+            interp_func = interpolate.interp1d(t, joint_positions[:, joint_idx], kind='linear')
+            smoothed_joint = interp_func(t)
+            smoothed_joints.append(smoothed_joint)
+        
+        # Combine back to original format (N x num_joints)
+        smoothed_positions = np.column_stack(smoothed_joints)
+        
+        return smoothed_positions
+
+    def path_planning_to_pose_with_smoothing_in_cartesian(self, target_pose: PoseTuple):
+        """        
+            Plan motion to a target pose in Cartesian space with smoothing.
+            This method plans the motion in Cartesian space, applies smoothing to the Cartesian positions and orientations,
+            and returns a list of smoothed poses in Cartesian space.
+        """
+        
+        plan = self.plan_to_pose_in_joint_space(target_pose)
+        if plan is None:
+            return None
+
+        # Extract Cartesian poses from the joint trajectory using forward kinematics
+        poses = []
+        for point in plan.joint_trajectory.points:
+            joint_state = JointState()
+            joint_state.name = self.robot_config.joint_names
+            joint_state.position = point.positions
+            pose = self._get_pose_from_fk(joint_state)
+            if pose is None:
+                self.logger.warn("Failed to get pose from FK, skipping waypoint")
+                continue
+            poses.append(pose)
+            
+        self.logger.info(f"Original trajectory has {len(poses)} poses")
+        
+        if len(poses) < 2:
+            self.logger.warn("Not enough valid poses for smoothing, returning original plan")
+            return plan
+
+        # Extract positions and orientations for smoothing
+        positions = [pose.position for pose in poses]
+        orientations = [pose.orientation for pose in poses]
+        
+        # Apply smoothing to Cartesian positions and orientations
+        smoothed_positions = self._smooth_positions(positions)
+        smoothed_orientations = self._smooth_orientations(orientations)
+        
+        # Create smoothed poses
+        smoothed_poses = []
+        for i in range(len(smoothed_positions)):
+            smoothed_pose = PoseTuple(
+                position=smoothed_positions[i],
+                orientation=smoothed_orientations[i]
+            )
+            smoothed_poses.append(smoothed_pose)
+        
+        self.logger.info(f"Smoothed trajectory first 3 poses: {[str(p) for p in smoothed_poses[:3]]}")
+        return smoothed_poses
+        
+    def plan_to_pose_with_smoothing_in_joint_space(self, target_pose: PoseTuple):
+        """
+        Plan motion to a target pose using joint space planning with smoothing.
+        This method plans the motion in joint space, applies smoothing to the trajectory,
+        and returns a validated plan.
 
         Args:
             target_pose (PoseTuple): Target end-effector pose
 
         Returns:
-            Plan object with smoothed trajectory if successful, None if planning fails
+            Plan object if successful, None if planning fails
         """
-        plan = self.plan_to_pose(target_pose)
+        # Get current joint state
+        if not self._wait_for_joint_states():
+            return None
+
+        # Plan to the target pose in joint space
+        plan = self.plan_to_pose_in_joint_space(target_pose)
         if plan is None:
             return None
 
-        # Smooth the joint positions and orientations in the plan
-        smoothed_positions = self._smooth_positions(
+        # Smooth the joint positions in the trajectory
+        smoothed_positions = self._smooth_joint_positions(
             [point.positions for point in plan.joint_trajectory.points]
         )
-        smoothed_orientations = self._smooth_orientations(
-            [point.orientations for point in plan.joint_trajectory.points]
-        )
 
-        # Update the plan with smoothed values
+        # Update the plan with smoothed joint positions
         for i, point in enumerate(plan.joint_trajectory.points):
-            point.positions = smoothed_positions[i].tolist()
-            point.orientations = smoothed_orientations[i].tolist()
+            if i < len(smoothed_positions):
+                point.positions = [float(x) for x in smoothed_positions[i]]
 
+        # Validate the smoothed plan
+        if not self._validate_plan(plan):
+            self.logger.error("Smoothed plan failed validation")
+            return None
+
+        self.logger.info(f"Smoothed plan contains {len(plan.joint_trajectory.points)} waypoints")
         return plan
 
-    def execute_plan(self, plan):
-        """Execute a motion plan"""
-        # Implementation for plan execution
-        pass
+    def plan_and_execute_to_pose(self, target_pose: PoseTuple):
+        """Plan and Execute motion to a target pose in joint space with smoothing."""
+        plan = self.plan_to_pose_with_smoothing_in_joint_space(target_pose)
+        if plan is None:
+            self.logger.error("Planning failed, cannot execute")
+            return False
+
+        # Send the trajectory to the execute client
+        goal = ExecuteTrajectory.Goal()
+        goal.trajectory = plan  # Use the full RobotTrajectory
+
+        try:
+            future = self._execute_client.send_goal_async(goal)
+            rclpy.spin_until_future_complete(self, future, timeout_sec=10.0)
+            goal_handle = future.result()
+            if not goal_handle.accepted:
+                self.logger.error("Execution goal was rejected")
+                return False
+
+            self.logger.info("Execution goal accepted, waiting for result...")
+
+            # Wait for execution result
+            result_future = goal_handle.get_result_async()
+            rclpy.spin_until_future_complete(self, result_future, timeout_sec=30.0)
+            result = result_future.result()
+
+            if result and result.result.error_code.val == 1:  # SUCCESS
+                self.logger.info("Execution successful")
+                return True
+            else:
+                error_code = result.result.error_code.val if result else "No result"
+                self.logger.error(f"Execution failed with error code: {error_code}")
+                return False
+        except Exception as e:
+            self.logger.error(f"Execution failed with exception: {e}")
+            return False
 
 
 if __name__ == "__main__":
@@ -694,10 +844,10 @@ if __name__ == "__main__":
         test_pose = PoseTuple.from_xyz_rpy_degrees(
             x=0.625, y=0.0, z=0.890, roll_deg=0.0, pitch_deg=90.0, yaw_deg=0.0
         )
-        plan = planner.plan_to_pose(test_pose)
-        if plan:
+        poses = planner.path_planning_to_pose_with_smoothing_in_cartesian(test_pose)
+        if poses:
             planner.logger.info(
-                f"Test planning successful with {len(plan.joint_trajectory.points)} waypoints"
+                f"Test planning successful with {len(poses)} smoothed poses"
             )
         else:
             planner.logger.error("Test planning failed")

@@ -17,6 +17,7 @@ find_package(rosidl_default_generators REQUIRED)
 # Generate service interfaces
 rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/PlanToPose.srv"
+  "srv/PlanAndExecuteToPose.srv"
   DEPENDENCIES geometry_msgs
 )
 

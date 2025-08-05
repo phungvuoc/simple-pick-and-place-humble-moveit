@@ -1,0 +1,11 @@
+# Request
+float64 x          # Target X position (meters)
+float64 y          # Target Y position (meters) 
+float64 z          # Target Z position (meters)
+float64 roll       # Target roll angle (deg)
+float64 pitch      # Target pitch angle (deg)
+float64 yaw        # Target yaw angle (deg)
+---
+# Response
+bool success       # True if planning and execution successful
+string message     # Status message or error description
