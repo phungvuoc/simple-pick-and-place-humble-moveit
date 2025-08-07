@@ -2,7 +2,7 @@
 
 import rclpy
 from rclpy.node import Node
-from van_robot_core.srv import PlanToPose, PlanAndExecuteToPose
+from van_robot_core.srv import PlanToPose, PlanAndExecuteToPose, AddBoxObstacle
 from core_planner import CorePlanner
 from pose_tuple import PoseTuple
 
@@ -19,6 +19,9 @@ class MyNode(Node):
             PlanAndExecuteToPose,
             'plan_and_execute_to_pose',
             self.plan_and_execute_to_pose_service_callback
+        )
+        self.obstacle_srv = self.create_service(
+            AddBoxObstacle, 'add_box_obstacle', self.add_box_obstacle_callback
         )
 
     def plan_to_pose_service_callback(self, request, response):
@@ -53,6 +56,22 @@ class MyNode(Node):
         success = self.planner.plan_and_execute_to_pose(target_pose)
         response.success = success
         response.message = "Execution completed successfully." if success else "Execution failed."
+        return response
+
+    def add_box_obstacle_callback(self, request, response):
+        self.get_logger().info(
+            f"Adding box obstacle at x={request.x}, y={request.y}, z={request.z}, "
+            f"size_x={request.size_x}, size_y={request.size_y}, size_z={request.size_z}"
+        )
+        # Create pose and size tuples
+        box_pose = PoseTuple(
+            (request.x, request.y, request.z),
+            (0.0, 0.0, 0.0, 1.0)  # Default orientation (no rotation)
+        )
+        size = (request.size_x, request.size_y, request.size_z)
+        success = self.planner.add_box_obstacle(box_pose, size)
+        response.success = success
+        response.message = "Box obstacle added successfully." if success else "Failed to add box obstacle."
         return response
 
 def main(args=None):

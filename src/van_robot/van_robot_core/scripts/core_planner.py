@@ -24,7 +24,8 @@ from pose_tuple import PoseTuple
 from tf2_ros import Buffer
 from tf2_ros import TransformListener
 from scipy import interpolate
-
+from moveit_msgs.msg import PlanningScene, CollisionObject
+from shape_msgs.msg import SolidPrimitive
 
 class CorePlanner(Node):
     def __init__(self):
@@ -62,7 +63,10 @@ class CorePlanner(Node):
         # Wait for joint states
         if not self._wait_for_joint_states():
             raise RuntimeError("Joint states are not available")
-
+        
+        # Publisher for planning scene updates
+        self._planning_scene_pub = self.create_publisher(PlanningScene, "/planning_scene", 10)
+        
         self.logger.info("Core planner initialized with plan_to_pose service")
 
     def _init_parameters(self):
@@ -832,6 +836,51 @@ class CorePlanner(Node):
             self.logger.error(f"Execution failed with exception: {e}")
             return False
 
+    def add_box_obstacle(self, box_pose: PoseTuple, size: tuple):
+        """
+        Add a box obstacle to the planning scene.
+        Args:
+            box_pose (PoseTuple): Pose of the box in the planning scene
+            size (tuple): Size of the box (length, width, height)
+        """
+        if not self._planning_scene_client:
+            self.logger.error("Planning scene client is not initialized")
+            return False
+
+        # Create a CollisionObject message for the box
+        collision_object = CollisionObject()
+        collision_object.header.frame_id = self.base_frame
+        collision_object.id = f"user_box_{int(time.time())}"
+
+        # Define the box primitive
+        box = SolidPrimitive()
+        box.type = SolidPrimitive.BOX
+        box.dimensions = [float(size[0]), float(size[1]), float(size[2])]
+        collision_object.primitives.append(box)
+
+        # Set the pose of the box
+        pose_msg = geometry_msgs.msg.Pose()
+        pose_msg.position.x = float(box_pose.position[0])
+        pose_msg.position.y = float(box_pose.position[1])
+        pose_msg.position.z = float(box_pose.position[2])
+        pose_msg.orientation.x = float(box_pose.orientation[0])
+        pose_msg.orientation.y = float(box_pose.orientation[1])
+        pose_msg.orientation.z = float(box_pose.orientation[2])
+        pose_msg.orientation.w = float(box_pose.orientation[3])
+        collision_object.primitive_poses.append(pose_msg)
+
+        collision_object.operation = CollisionObject.ADD
+
+        # Create and publish the PlanningScene diff
+        planning_scene = PlanningScene()
+        planning_scene.is_diff = True
+        planning_scene.world.collision_objects.append(collision_object)
+
+        # Publish the planning scene update
+        self._planning_scene_pub.publish(planning_scene)
+        self.logger.info(f"Added box obstacle at {box_pose.position} with size {size}")
+
+        return True
 
 if __name__ == "__main__":
     rclpy.init()
