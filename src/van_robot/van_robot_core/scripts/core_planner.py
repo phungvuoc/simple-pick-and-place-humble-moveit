@@ -471,7 +471,10 @@ class CorePlanner(Node):
         4. Creates appropriate constraints for MoveIt planning
         5. Uses the configured default planner for motion planning
         6. Validates the generated plan for safety
-
+        Note:
+            All obstacles added to the planning scene (e.g., via add_box_obstacle) are automatically considered by MoveIt during planning.
+            You do not need to manually check for collisions in this method; MoveIt will avoid all obstacles present in the planning scene.
+            
         Args:
             target_pose (PoseTuple): Target end-effector pose
 
@@ -836,7 +839,7 @@ class CorePlanner(Node):
             self.logger.error(f"Execution failed with exception: {e}")
             return False
 
-    def add_box_obstacle(self, box_pose: PoseTuple, size: tuple):
+    def add_box_obstacle(self, box_pose: PoseTuple, size: tuple, id: str = None):
         """
         Add a box obstacle to the planning scene.
         Args:
@@ -850,7 +853,7 @@ class CorePlanner(Node):
         # Create a CollisionObject message for the box
         collision_object = CollisionObject()
         collision_object.header.frame_id = self.base_frame
-        collision_object.id = f"user_box_{int(time.time())}"
+        collision_object.id = id if id is not None else f"user_box_{int(time.time()*1000)}"
 
         # Define the box primitive
         box = SolidPrimitive()
@@ -878,26 +881,148 @@ class CorePlanner(Node):
 
         # Publish the planning scene update
         self._planning_scene_pub.publish(planning_scene)
-        self.logger.info(f"Added box obstacle at {box_pose.position} with size {size}")
+        self.logger.info(f"Added box obstacle at {box_pose.position} with size {size} (id={collision_object.id})")
 
         return True
+    
+    def add_multiple_box_obstacles(self, obstacles):
+        """
+        Add multiple box obstacles to the planning scene in a single PlanningScene diff.
+        Args:
+            obstacles (list): List of (PoseTuple, size, id) tuples
+        """
+        planning_scene = PlanningScene()
+        planning_scene.is_diff = True
 
+        for pose_tuple, size, id in obstacles:
+            collision_object = CollisionObject()
+            collision_object.header.frame_id = self.base_frame
+            collision_object.id = id if id is not None else f"user_box_{int(time.time()*1000)}"
+
+            box = SolidPrimitive()
+            box.type = SolidPrimitive.BOX
+            box.dimensions = [float(size[0]), float(size[1]), float(size[2])]
+            collision_object.primitives.append(box)
+
+            pose_msg = geometry_msgs.msg.Pose()
+            pose_msg.position.x = float(pose_tuple.position[0])
+            pose_msg.position.y = float(pose_tuple.position[1])
+            pose_msg.position.z = float(pose_tuple.position[2])
+            pose_msg.orientation.x = float(pose_tuple.orientation[0])
+            pose_msg.orientation.y = float(pose_tuple.orientation[1])
+            pose_msg.orientation.z = float(pose_tuple.orientation[2])
+            pose_msg.orientation.w = float(pose_tuple.orientation[3])
+            collision_object.primitive_poses.append(pose_msg)
+
+            collision_object.operation = CollisionObject.ADD
+            planning_scene.world.collision_objects.append(collision_object)
+
+        self._planning_scene_pub.publish(planning_scene)
+        self.logger.info(f"Added {len(obstacles)} box obstacles to the planning scene.")
+
+def define_obstacles():
+    # Prepare all obstacles
+    obstacles = []
+    # Add workspace boundary obstacles to the planning scene
+    default_obstacle_orientation = (0.0, 0.0, 0.0, 1.0)
+
+    # Wall on the left side
+    obstacle_wall_left_size = (1.58, 0.05, 1)
+    obstacle_wall_left_pose = (0.29, -0.5, 0.5)
+    obstacles.append((PoseTuple(position=obstacle_wall_left_pose,  
+                                orientation=default_obstacle_orientation),
+                      obstacle_wall_left_size, "wall_left"))
+
+    # Wall behind
+    obstacle_wall_behind_size = (0.05, 1, 1)
+    obstacle_wall_behind_pose = (-0.5, 0.0, 0.5)
+    obstacles.append((PoseTuple(position=obstacle_wall_behind_pose,  
+                                orientation=default_obstacle_orientation), 
+                      obstacle_wall_behind_size, "wall_behind"))
+
+    # Wall on the right side
+    obstacle_wall_right_size = (1.58, 0.05, 1)
+    obstacle_wall_right_pose = (0.29, 0.5, 0.5)
+    obstacles.append((PoseTuple(position=obstacle_wall_right_pose,  
+                                orientation=default_obstacle_orientation), 
+                      obstacle_wall_right_size, "wall_right"))
+
+    # Table
+    obstacle_table_size = (0.08, 0.8, 0.085)
+    obstacle_table_pose = (0.571602051, 0.0, 0.085 / 2)
+    obstacles.append((PoseTuple(position=obstacle_table_pose,  
+                                orientation=default_obstacle_orientation), 
+                      obstacle_table_size, "table"))
+    
+    # Add a box obstacle in the center
+    obstacle_box_center_size = (0.2, 0.1, 0.5)
+    obstacle_box_center_pose = (0.6, 0.1, 0.5)
+    obstacles.append((PoseTuple(position=obstacle_box_center_pose,  
+                                orientation=default_obstacle_orientation), 
+                      obstacle_box_center_size, "box_center"))
+    return obstacles
+
+def simple_pick_and_place(planner: CorePlanner):
+    obstacles = define_obstacles()
+    home_pose = PoseTuple.from_xyz_rpy_degrees(
+        x=0.625, y=0.0, z=0.890, roll_deg=0.0, pitch_deg=90.0, yaw_deg=0.0
+    ) 
+    pick_pose = PoseTuple.from_xyz_rpy_degrees(
+        x=0.590, y=-0.150, z=0.100, roll_deg=0.0, pitch_deg=-180.0, yaw_deg=0.0
+    )
+    place_pose = PoseTuple.from_xyz_rpy_degrees(
+        x=0.590, y=0.250, z=0.100, roll_deg=0.0, pitch_deg=-180.0, yaw_deg=0.0
+    )
+    
+    # Add obstacles to the planning scene
+    planner.add_multiple_box_obstacles(obstacles)
+    time.sleep(3)
+
+    # # Plan and execute to home pose
+    # planner.logger.info("Planning and executing to home pose...")
+    # success = planner.plan_and_execute_to_pose(home_pose)
+    # if not success:
+    #     planner.logger.error("Failed to move to home pose")
+    #     return
+    
+    # planner.logger.info("Successfully moved to home pose")
+    # time.sleep(3)
+    
+    # Plan and execute to pick pose
+    planner.logger.info("Planning and executing to pick pose...")
+    success = planner.plan_and_execute_to_pose(pick_pose)
+    if not success:
+        planner.logger.error("Failed to move to pick pose")
+        return
+
+    planner.logger.info("Successfully moved to pick pose")
+    time.sleep(3)
+    
+    # Plan and execute to place pose
+    planner.logger.info("Planning and executing to place pose...")
+    success = planner.plan_and_execute_to_pose(place_pose)
+    if not success:
+        planner.logger.error("Failed to move to place pose")
+        return
+    
+    planner.logger.info("Successfully moved to place pose")
+    time.sleep(3)
+    
+    # # Return to home pose
+    # planner.logger.info("Planning and executing back to home pose...")
+    # success = planner.plan_and_execute_to_pose(home_pose)
+    # if not success:
+    #     planner.logger.error("Failed to return to home pose")
+    #     return
+    # planner.logger.info("Successfully returned to home pose")
+    
+    
 if __name__ == "__main__":
     rclpy.init()
     # Create and run the CorePlanner node
     planner = CorePlanner()
     try:
-        # Test the planning service with the provided pose
-        test_pose = PoseTuple.from_xyz_rpy_degrees(
-            x=0.625, y=0.0, z=0.890, roll_deg=0.0, pitch_deg=90.0, yaw_deg=0.0
-        )
-        poses = planner.path_planning_to_pose_with_smoothing_in_cartesian(test_pose)
-        if poses:
-            planner.logger.info(
-                f"Test planning successful with {len(poses)} smoothed poses"
-            )
-        else:
-            planner.logger.error("Test planning failed")
+        simple_pick_and_place(planner)
     except KeyboardInterrupt:
         pass
     rclpy.shutdown()
