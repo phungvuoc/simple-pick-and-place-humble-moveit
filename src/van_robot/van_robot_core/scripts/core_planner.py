@@ -677,7 +677,7 @@ class CorePlanner(Node):
  
     def _smooth_joint_positions(self, joint_positions):
         """
-        Smooth a trajectory of joint positions using linear interpolation
+        Smooth a trajectory of joint positions using B-spline interpolation.
         """
         MIN_NUMBER_SMOOTHING = 5  # Min number of waypoints
         if len(joint_positions) < MIN_NUMBER_SMOOTHING:
@@ -686,29 +686,27 @@ class CorePlanner(Node):
 
         # Convert to numpy array
         joint_positions = np.array(joint_positions)
-        if joint_positions.ndim != 2:
+        if joint_positions.ndim != 2 or joint_positions.shape[1] != 6:
             self.logger.error(f"Expected 2D array of joint positions, got shape {joint_positions.shape}")
             return joint_positions
         
         num_waypoints, num_joints = joint_positions.shape
-        self.logger.info(f"Smoothing trajectory with {num_waypoints} waypoints and {num_joints} joints")
-        
-        # Apply smoothing using linear interpolation
-        # Create parameter array for interpolation
-        t = np.linspace(0, 1, num_waypoints)
-        
-        # Create interpolation functions for each joint
-        smoothed_joints = []
-        for joint_idx in range(num_joints):
-            interp_func = interpolate.interp1d(t, joint_positions[:, joint_idx], kind='linear')
-            smoothed_joint = interp_func(t)
-            smoothed_joints.append(smoothed_joint)
-        
-        # Combine back to original format (N x num_joints)
-        smoothed_positions = np.column_stack(smoothed_joints)
-        
-        return smoothed_positions
+        self.logger.info(f"Smoothing trajectory with {num_waypoints} waypoints and {num_joints} joints using B-spline")
 
+        # Prepare data for splprep: shape (num_joints, num_waypoints)
+        data = joint_positions.T
+
+        try:
+            # B-spline parameterization
+            tck, _ = interpolate.splprep(data, s=0, k=min(3, num_waypoints - 1))
+            t = np.linspace(0, 1, num_waypoints)
+            smoothed = np.array(interpolate.splev(t, tck)).T  # shape (num_waypoints, num_joints)
+        except Exception as e:
+            self.logger.error(f"B-spline interpolation failed: {e}")
+            return joint_positions
+
+        return smoothed
+    
     def path_planning_to_pose_with_smoothing_in_cartesian(self, target_pose: PoseTuple):
         """        
             Plan motion to a target pose in Cartesian space with smoothing.
@@ -753,9 +751,9 @@ class CorePlanner(Node):
                 position=smoothed_positions[i],
                 orientation=smoothed_orientations[i]
             )
+            self.logger.info(f"Smoothed pose {i}: {smoothed_pose}")
             smoothed_poses.append(smoothed_pose)
         
-        self.logger.info(f"Smoothed trajectory first 3 poses: {[str(p) for p in smoothed_poses[:3]]}")
         return smoothed_poses
         
     def plan_to_pose_with_smoothing_in_joint_space(self, target_pose: PoseTuple):
