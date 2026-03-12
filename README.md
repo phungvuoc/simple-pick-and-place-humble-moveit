@@ -2,7 +2,7 @@
 
 ## 1. Introduction
 
-This project provides a ROS2-Humble-based simulation and motion planning environment for a 6-axis robotic arm ("van_robot") using MoveIt. It includes robot description, MoveIt configuration, motion planning services, and visualization tools. The system supports planning to arbitrary poses, smooth trajectory generation, obstacle avoidance, and pick-and-place operations. This is an implementation  of the task interview from Sereact for the position Robotics Engineer.
+This project provides a ROS2-Humble-based simulation and motion planning environment for a 6-axis robotic arm ("van_robot") using MoveIt. It includes robot description, MoveIt configuration, motion planning services, and visualization tools. The system supports planning to arbitrary poses, smooth trajectory generation, obstacle avoidance, and pick-and-place operations.
 
 ## 2. Usage
 
@@ -73,7 +73,7 @@ Example to view robot only:
   ```sh
   ros2 launch van_robot_support view_robot.launch.py
   ```
-- **van_robot_moveit_config**: Provides MoveIt configuration, planners, controllers, and launch files for motion planning and execution. This package was created using the
+- **van_robot_moveit_config**: Provides MoveIt configuration, planners, controllers, and launch files for motion planning and execution. This package was created using the moveit_setup_assistant.
 - **van_robot_core**: Implements Python nodes and ROS2 services for planning, execution, and obstacle management.
 
 ### 3.3. Robot Arm Structure
@@ -127,4 +127,4 @@ Core method of `CorePlanner`: `plan_to_pose_in_joint_space`
 ### 3.8. Pick and Place
 
 - A simple pick-and-place routine with collision avoidance is implemented in the `simple_pick_and_place` function of `core_planner.py`. This example uses predefined poses and ground truth positions, without any vision-based object detection.
-- The simulation of picking up or placing objects (i.e., grasping and releasing) is not implemented. Simulating these actions would require advanced force control and grasp simulation, which are beyond the current my current knowledge and time constraints of this task.
+- The simulation of picking up or placing objects (i.e., grasping and releasing) is not implemented. Simulating these actions would require advanced force control and grasp simulation, which are beyond my current knowledge and time constraints of this task.

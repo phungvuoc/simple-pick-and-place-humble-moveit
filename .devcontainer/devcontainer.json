@@ -1,5 +1,5 @@
 {
-    "name": "Sereact Interview Task",
+    "name": "Simple Pick and Place Dev Container",
     "build": {
         "dockerfile": "../Dockerfile",
         "context": ".."
